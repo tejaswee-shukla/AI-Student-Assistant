@@ -1,0 +1,78 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  name          String?
+  image         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  chats         Chat[]    @relation("UserChats", references: [userId])
+  documentChats DocumentChat[]
+
+  @@map("users")
+}
+
+model Chat {
+  id            String    @id @default(uuid())
+  title         String
+  description   String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  userId        String
+  user          User      @relation("UserChats", fields: [userId], references: [id])
+
+  messages      Message[]
+  documents     Document[]
+
+  @@map("chats")
+}
+
+model Message {
+  id            String    @id @default(uuid())
+  content       String
+  role          String    // "user" or "assistant"
+  createdAt     DateTime  @default(now())
+
+  chatId        String
+  chat          Chat      @relation(fields: [chatId], references: [id])
+
+  @@map("messages")
+}
+
+model Document {
+  id            String    @id @default(uuid())
+  filename      String
+  originalName  String
+  path          String
+  size          Integer
+  mimeType      String
+  uploadedAt    DateTime  @default(now())
+
+  chatId        String
+  chat          Chat      @relation(fields: [chatId], references: [id])
+
+  @@map("documents")
+}
+
+model DocumentChat {
+  id            String    @id @default(uuid())
+  userId        String
+  chatId        String
+  createdAt     DateTime  @default(now())
+
+  user          User      @relation(fields: [userId], references: [id])
+  chat          Chat      @relation(fields: [chatId], references: [id])
+
+  @@unique([userId, chatId])
+  @@map("document_chats")
+}
