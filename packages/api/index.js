@@ -21,6 +21,34 @@ const groqModel = process.env.GROQ_MODEL || '';
 const openAiApiKey = process.env.OPENAI_API_KEY || '';
 const openAiModel = process.env.OPENAI_MODEL || '';
 
+// Zod schemas for function/tool calling
+const toolParameterSchema = zod.object({
+  type: zod.string(),
+  description: zod.string().optional(),
+  properties: zod.record(zod.any()).optional(),
+  required: zod.array(zod.string()).optional(),
+});
+
+const toolDefinitionSchema = zod.object({
+  name: zod.string(),
+  description: zod.string(),
+  parameters: toolParameterSchema,
+});
+
+const toolCallSchema = zod.object({
+  id: zod.string(),
+  type: zod.literal('function'),
+  function: zod.object({
+    name: zod.string().min(1, 'Function name is required'),
+    arguments: zod.string().min(1, 'Arguments are required'),
+  }),
+});
+
+const functionCallingSupport = {
+  toolDefinition: toolDefinitionSchema,
+  toolCall: toolCallSchema,
+};
+
 const port = process.env.PORT_API || 5000;
 const prisma = new PrismaClient();
 
@@ -121,11 +149,11 @@ app.post('/api/v1/documents', async (req, res) => {
   res.status(201).json(document);
 });
 
-// Groq AI mock endpoint
+// Groq AI mock endpoint with function calling support
 let mockMode = process.env.NODE_ENV === 'development';
 
 app.post('/api/v1/groq/mock', (req, res) => {
-  const { prompt, model } = req.body;
+  const { prompt, model, tools } = req.body;
 
   // Realistic success response
   const successResponses = {
@@ -141,14 +169,62 @@ app.post('/api/v1/groq/mock', (req, res) => {
   };
 
   const modelKey = model || 'default';
-  const response = successResponses[modelKey] || successResponses.default;
+  const rawResponse = successResponses[modelKey] || successResponses.default;
+
+  // Validate tool definitions if provided
+  let validatedTools = [];
+  if (tools && Array.isArray(tools)) {
+    for (const tool of tools) {
+      const result = functionCallingSupport.toolDefinition.safeParse(tool);
+      if (result.success) {
+        validatedTools.push(result.data);
+      }
+      // Silently skip invalid tool definitions
+    }
+  }
+
+  // Simulate tool calls in mock mode
+  const simulatedToolCalls = [];
+  if (validatedTools.length > 0 && mockMode) {
+    for (const tool of validatedTools) {
+      simulatedToolCalls.push({
+        id: `call_${Math.random().toString(36).substring(2, 15)}`,
+        type: 'function',
+        function: {
+          name: tool.name,
+          arguments: JSON.stringify({
+            prompt: prompt.substring(0, 100),
+            model: model || 'mixtral-8x7b',
+          }),
+        },
+      });
+    }
+  }
 
   setTimeout(() => {
     if (mockMode) {
+      let responseText = rawResponse.text;
+      let toolCalls = null;
+
+      // Include tool call information in the response
+      if (simulatedToolCalls.length > 0) {
+        toolCalls = simulatedToolCalls.map(tc => ({
+          id: tc.id,
+          type: tc.type,
+          function: {
+            name: tc.function.name,
+            arguments: tc.function.arguments,
+          },
+        }));
+        // Enhance response text to indicate tool usage
+        responseText = `Mock AI response using ${model} with tool ${toolCalls.length > 1 ? 'calls' : 'call'}: ${responseText}`;
+      }
+
       res.json({
         success: true,
-        response: response.text,
+        response: responseText,
         model: modelKey,
+        toolCalls,
         timestamp: new Date().toISOString(),
       });
     } else {
