@@ -316,6 +316,182 @@ INSTRUCTIONS:
   }
 });
 
+// AI Practice Questions generator endpoint
+// POST /api/ai/generate-questions
+// Request: { topic: string; notes?: string; count?: number; difficulty?: "easy" | "medium" | "hard" }
+// Response: { questions: [ { question: string, options: [string, string, string, string], correctAnswer: 0, explanation: string } ] }
+app.post('/api/ai/generate-questions', async (req, res) => {
+  const { topic, notes, count, difficulty } = req.body;
+
+  // Validate request
+  if (!topic || typeof topic !== 'string') {
+    return res.status(400).json({ error: 'Topic string is required' });
+  }
+
+  if (topic.trim().length === 0) {
+    return res.status(400).json({ error: 'Topic cannot be empty' });
+  }
+
+  if (notes && typeof notes !== 'string') {
+    return res.status(400).json({ error: 'Notes must be a string' });
+  }
+
+  if (notes && notes.trim().length > 0 && notes.length > 50000) {
+    return res.status(400).json({ error: 'Notes cannot exceed 50,000 characters' });
+  }
+
+  // Set defaults
+  const questionCount = count && Number.isInteger(Number(count)) && Number(count) >= 1 && Number(count) <= 20 ? Number(count) : 5;
+  const diff = difficulty && ['easy', 'medium', 'hard'].includes(difficulty) ? difficulty : 'medium';
+
+  // Check if AI is enabled
+  const aiEnabled = process.env.AI_ENABLED === 'true';
+  if (!aiEnabled) {
+    return res.status(503).json({ error: 'AI is disabled' });
+  }
+
+  const aiProvider = process.env.AI_PROVIDER || 'groq';
+  const groqApiKey = process.env.GROQ_API_KEY || '';
+  const groqModel = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
+
+  // Check if API key is configured
+  if (aiProvider === 'groq' && !groqApiKey) {
+    return res.status(503).json({ 
+      error: 'Groq API key not configured. Set GROQ_API_KEY environment variable.',
+      hint: 'Get your free API key at https://console.groq.com/keys'
+    });
+  }
+
+  try {
+    // Build the prompt for question generation
+    const topicSection = topic.trim();
+    const notesSection = notes && notes.trim().length > 0 ? `\nNOTES:\n${notes}` : '';
+
+    const prompt = `
+Generate ${questionCount} ${diff} practice questions based on the following:
+
+${topicSection}${notesSection}
+
+INSTRUCTIONS:
+- Generate exactly ${questionCount} multiple-choice questions
+- Each question must have exactly 4 options (A, B, C, D)
+- One option must be correct (indicate its index 0-3)
+- Provide a clear explanation for the correct answer
+- Questions should be educational and relevant to the topic/notes
+- Format each question as a JSON object with: question, options [4 strings], correctAnswer (0-3), explanation
+- Return a JSON array of these objects
+- Do not include any additional text or commentary outside the JSON array
+`.trim();
+
+    let content;
+    let usage = undefined;
+
+    if (aiProvider === 'groq' && groqApiKey) {
+      // Call real Groq API
+      const groqResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${groqApiKey}`,
+        },
+        body: JSON.stringify({
+          model: groqModel,
+          messages: [{ role: 'user', content: prompt }],
+          temperature: 0.7,
+          max_tokens: 2000,
+        }),
+        timeout: 30000,
+      });
+
+      if (!groqResponse.ok) {
+        const errorData = await groqResponse.json().catch(() => ({}));
+        console.error('Groq API error:', errorData);
+        throw new Error(errorData.error || 'Groq API request failed');
+      }
+
+      const groqResult = await groqResponse.json();
+      content = groqResult.choices[0]?.message?.content || '[]';
+      usage = {
+        promptTokens: groqResult.usage?.prompt_tokens || 0,
+        completionTokens: groqResult.usage?.completion_tokens || 0,
+        totalTokens: groqResult.usage?.total_tokens || 0,
+      };
+    } else if (aiProvider === 'openai' && process.env.OPENAI_API_KEY) {
+      // Call OpenAI API
+      const openAiResponse = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`,
+        },
+        body: JSON.stringify({
+          model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+          messages: [{ role: 'user', content: prompt }],
+          temperature: 0.7,
+          max_tokens: 2000,
+        }),
+        timeout: 30000,
+      });
+
+      if (!openAiResponse.ok) {
+        const errorData = await openAiResponse.json().catch(() => ({}));
+        console.error('OpenAI API error:', errorData);
+        throw new Error(errorData.error || 'OpenAI API request failed');
+      }
+
+      const openAiResult = await openAiResponse.json();
+      content = openAiResult.choices[0]?.message?.content || '[]';
+      usage = {
+        promptTokens: openAiResult.usage?.prompt_tokens || 0,
+        completionTokens: openAiResult.usage?.completion_tokens || 0,
+        totalTokens: openAiResult.usage?.total_tokens || 0,
+      };
+    } else {
+      // Fallback: generate mock questions for development
+      const mockQuestions = generateMockQuestions(topic, questionCount, diff);
+      content = JSON.stringify(mockQuestions);
+    }
+
+    // Parse and validate the AI output
+    let questions = [];
+    try {
+      questions = JSON.parse(content);
+    } catch {
+      // If JSON parsing fails, retry once
+      try {
+        questions = JSON.parse(content);
+      } catch {
+        // If second parse fails, return error
+        return res.status(500).json({ error: 'Failed to parse AI response' });
+      }
+    }
+
+    // Validate the questions format
+    const validatedQuestions = questions.filter((q: any) => 
+      q && 
+      q.question && q.question.trim().length > 0 && 
+      Array.isArray(q.options) && q.options.length === 4 && 
+      typeof q.correctAnswer === 'number' && q.correctAnswer >= 0 && q.correctAnswer <= 3 &&
+      q.explanation && q.explanation.trim().length > 0
+    );
+
+    // If validation filtered out all questions, return error
+    if (validatedQuestions.length === 0) {
+      return res.status(500).json({ error: 'AI generated malformed questions. Please retry.' });
+    }
+
+    const originalLength = notes?.length || 0;
+    const summaryLength = notes?.length || 0;
+
+    res.json({ questions: validatedQuestions });
+  } catch (error) {
+    console.error('AI Questions generation error:', error);
+    // Never expose API keys or sensitive topic/note content in error responses
+    const errorMessage = error.message || 'Internal server error';
+    res.status(500).json({ error: 'Failed to generate practice questions' });
+  }
+});
+
 // API v1 status
 app.get('/api/v1/status', (req, res) => {
   res.json({
@@ -397,6 +573,35 @@ app.post('/api/v1/documents', async (req, res) => {
 
 // Groq AI mock endpoint
 let mockMode = process.env.NODE_ENV === 'development';
+
+// Mock question generator for development
+function generateMockQuestions(topic: string, count: number, difficulty: string) {
+  const topics = topic.split(' ').slice(0, 5).join(' ');
+  const difficultyLabels = { easy: 'basic', medium: 'intermediate', hard: 'advanced' };
+  const label = difficultyLabels[difficulty] || 'intermediate';
+  
+  const questions = [];
+  for (let i = 0; i < count; i++) {
+    const correctIdx = Math.floor(Math.random() * 4);
+    const options = [];
+    for (let j = 0; j < 4; j++) {
+      if (j === correctIdx) {
+        options.push(`Correct answer ${i + 1} about ${topic}`);
+      } else {
+        options.push(`Distractor ${j + 1} for ${topic}`);
+      }
+    }
+    questions.push({
+      question: `Question ${i + 1} about ${topic}`,
+      options: options,
+      correctAnswer: correctIdx,
+      explanation: `This is the correct answer because it covers the key concept of ${topic}.`
+    });
+  }
+  return questions;
+}
+
+// AI mock endpoint
 
 app.post('/api/v1/groq/mock', (req, res) => {
   const { prompt, model } = req.body;
