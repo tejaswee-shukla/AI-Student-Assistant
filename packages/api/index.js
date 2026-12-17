@@ -174,6 +174,148 @@ app.post('/api/ai/chat', async (req, res) => {
   }
 });
 
+// AI Summarization endpoint
+// POST /api/ai/summarize
+// Request: { notes: string; maxLength?: number }
+// Response: { summary: string; originalLength: number; summaryLength: number }
+app.post('/api/ai/summarize', async (req, res) => {
+  const { notes, maxLength } = req.body;
+
+  // Validate request
+  if (!notes || typeof notes !== 'string') {
+    return res.status(400).json({ error: 'Notes string is required' });
+  }
+
+  if (notes.trim().length === 0) {
+    return res.status(400).json({ error: 'Notes cannot be empty' });
+  }
+
+  if (notes.length > 50000) {
+    return res.status(400).json({ error: 'Notes cannot exceed 50,000 characters' });
+  }
+
+  // Check if AI is enabled
+  const aiEnabled = process.env.AI_ENABLED === 'true';
+  if (!aiEnabled) {
+    return res.status(503).json({ error: 'AI is disabled' });
+  }
+
+  const aiProvider = process.env.AI_PROVIDER || 'groq';
+  const groqApiKey = process.env.GROQ_API_KEY || '';
+  const groqModel = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
+
+  // Check if API key is configured
+  if (aiProvider === 'groq' && !groqApiKey) {
+    return res.status(503).json({ 
+      error: 'Groq API key not configured. Set GROQ_API_KEY environment variable.',
+      hint: 'Get your free API key at https://console.groq.com/keys'
+    });
+  }
+
+  try {
+    // Create summarization prompt preserving definitions, formulas, dates, names
+    const summarizationPrompt = `
+Summarize the following study notes concisely while preserving important educational content:
+
+NOTES:
+${notes}
+
+INSTRUCTIONS:
+- Create a concise summary focusing on key concepts, definitions, and formulas
+- Preserve important names, dates, and mathematical formulas exactly as written
+- Maintain the educational context and learning objectives
+- Output in clear, structured format suitable for study review
+- Max length: ${maxLength || 1000} characters for the summary
+- Do not invent or hallucinate information not present in the original notes
+- Output only the summary, no additional commentary
+`.trim();
+
+    let content;
+    let usage = undefined;
+
+    if (aiProvider === 'groq' && groqApiKey) {
+      // Call real Groq API
+      const groqResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${groqApiKey}`,
+        },
+        body: JSON.stringify({
+          model: groqModel,
+          messages: [{ role: 'user', content: summarizationPrompt }],
+          temperature: 0.3, // Lower temperature for more consistent summaries
+          max_tokens: (maxLength || 1000),
+        }),
+        timeout: 30000, // 30 second timeout
+      });
+
+      if (!groqResponse.ok) {
+        const errorData = await groqResponse.json().catch(() => ({}));
+        console.error('Groq API error:', errorData);
+        throw new Error(errorData.error || 'Groq API request failed');
+      }
+
+      const groqResult = await groqResponse.json();
+      content = groqResult.choices[0]?.message?.content || 'No summary generated';
+      usage = {
+        promptTokens: groqResult.usage?.prompt_tokens || 0,
+        completionTokens: groqResult.usage?.completion_tokens || 0,
+        totalTokens: groqResult.usage?.total_tokens || 0,
+      };
+    } else if (aiProvider === 'openai' && process.env.OPENAI_API_KEY) {
+      // Call OpenAI API
+      const openAiResponse = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`,
+        },
+        body: JSON.stringify({
+          model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+          messages: [{ role: 'user', content: summarizationPrompt }],
+          temperature: 0.3,
+          max_tokens: (maxLength || 1000),
+        }),
+        timeout: 30000,
+      });
+
+      if (!openAiResponse.ok) {
+        const errorData = await openAiResponse.json().catch(() => ({}));
+        console.error('OpenAI API error:', errorData);
+        throw new Error(errorData.error || 'OpenAI API request failed');
+      }
+
+      const openAiResult = await openAiResponse.json();
+      content = openAiResult.choices[0]?.message?.content || 'No summary generated';
+      usage = {
+        promptTokens: openAiResult.usage?.prompt_tokens || 0,
+        completionTokens: openAiResult.usage?.completion_tokens || 0,
+        totalTokens: openAiResult.usage?.total_tokens || 0,
+      };
+    } else {
+      // Fallback: return processed summary for development
+      // Simple extraction: first sentence(s) + key concept highlighting
+      const sentences = notes.split('.').filter(s => s.trim().length > 0);
+      const keySentences = sentences.slice(0, Math.min(3, sentences.length));
+      content = keySentences.map(s => s.trim()).join('. ') + (keySentences.length > 0 ? '.' : '');
+      if (content.length > (maxLength || 1000)) {
+        content = content.substring(0, (maxLength || 1000)) - 3 + '...';
+      }
+    }
+
+    const originalLength = notes.length;
+    const summaryLength = content ? content.length : 0;
+
+    res.json({ summary: content, originalLength, summaryLength });
+  } catch (error) {
+    console.error('AI Summarization error:', error);
+    // Never expose API keys or sensitive note content in error responses
+    const errorMessage = error.message || 'Internal server error';
+    res.status(500).json({ error: 'Failed to generate summary' });
+  }
+});
+
 // API v1 status
 app.get('/api/v1/status', (req, res) => {
   res.json({
