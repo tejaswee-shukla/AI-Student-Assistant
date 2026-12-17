@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Student Assistant - Study Notes</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "react": "https://unpkg.com/react@18/umd/react.production.min.js",
+      "react-dom": "https://unpkg.com/react-dom@18/umd/react-dom.production.min.js",
+      "react-dom/client": "https://unpkg.com/react-dom@18/umd/react-dom.production.min.js",
+      "zustand": "https://cdn.skypack.dev/zustand"
+    }
+  }
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --fg: #0f172a;
+      --muted: #64748b;
+      --accent: #3b82f6;
+      --card: #ffffff;
+      --border: #e2e8f0;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      margin: 0;
+      min-height: 100vh;
+    }
+
+    .chat-bubble-user {
+      background: var(--accent);
+      color: white;
+      padding: 8px 12px;
+      border-radius: 12px 12px 4px 12px;
+      max-width: 80%;
+      margin-left: auto;
+      font-size: 0.875rem;
+    }
+
+    .chat-bubble-assistant {
+      background: var(--card);
+      color: var(--fg);
+      padding: 8px 12px;
+      border-radius: 12px 12px 12px 4px;
+      max-width: 80%;
+      margin-bottom: 12px;
+      font-size: 0.875rem;
+      border: 1px solid var(--border);
+    }
+
+    .chat-bubble-assistant.loading {
+      animation: pulse 1.5s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
+
+    .message-input {
+      transition: all 0.2s ease;
+    }
+
+    .message-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+    }
+
+    ::-webkit-scrollbar {
+      width: 6px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: var(--muted);
+      border-radius: 3px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+  </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+  <div id="root" class="min-h-screen p-4 md:p-8 lg:p-12">
+    <div class="max-w-3xl mx-auto">
+      <h1 class="text-2xl font-bold mb-6">Study Notes Summarizer</h1>
+      
+      <form id="summarize-form" class="space-y-4">
+        <div>
+          <textarea
+            id="notes-input"
+            rows={1}
+            class="w-full rounded-lg border border-border px-3 py-2 resize-none min-h-[60px] max-h-[300px] focus-outline-none"
+            placeholder="Paste your study notes here..."
+            aria-label="Notes input"
+          ></textarea>
+          <div class="mt-2 text-sm text-muted/60">
+            <span id="char-counter">0 / 50,000</span>
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          id="summarize-btn"
+          class="w-full rounded-lg bg-accent text-white py-3 px-4 hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent transition-colors"
+          disabled
+          aria-label="Summarize notes">
+          <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 5v.01M12 12v.01M12 19v.01" />
+          </svg>
+          Summarize
+        </button>
+      </form>
+
+      <div id="summary-area" class="mt-8 hidden">
+        <h2 class="text-xl font-bold mb-4">Summary</h2>
+        <div id="summary-text" class="bg-card rounded-lg border border-border p-4 mb-4"></div>
+        <div class="flex gap-2">
+          <button
+            id="copy-btn"
+            class="rounded-lg bg-border py-2 px-4 text-sm hover:bg-muted focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent transition-colors"
+            aria-label="Copy summary">
+            Copy
+          </button>
+          <button
+            id="retry-btn"
+            class="rounded-lg bg-white py-2 px-4 text-sm text-fg hover:bg-border focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent transition-colors"
+            aria-label="Retry summary">
+            Retry
+          </button>
+        </div>
+      </div>
+
+      <div id="loading" class="mt-8 hidden">
+        <div class="flex items-center gap-2 text-muted/60">
+          <div class="w-3 h-3 rounded-full bg-muted animate-pulse" />
+          <span>Generating summary...</span>
+        </div>
+      </div>
+
+      <p class="mt-6 text-xs text-muted/60">
+        Notes limited to 50,000 characters. Summary length varies by content.
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/summarizer.js"></script>
+</body>
+</html>
