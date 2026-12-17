@@ -21,7 +21,11 @@ const groqModel = process.env.GROQ_MODEL || '';
 const openAiApiKey = process.env.OPENAI_API_KEY || '';
 const openAiModel = process.env.OPENAI_MODEL || '';
 
-const port = process.env.PORT_API || 5000;
+// Groq client (OpenAI-compatible)
+// Falls back to mock mode if no API key is configured
+const groq = groqApiKey ? new (require('groq'))({ apiKey: groqApiKey }) : null;
+
+// Zod schemas for function/tool calling
 const prisma = new PrismaClient();
 
 // Middleware
@@ -156,6 +160,166 @@ app.post('/api/v1/groq/mock', (req, res) => {
       res.status(503).json({ error: 'Groq API not configured, use mock mode' });
     }
   }, 500 + Math.random() * 1000);
+});
+
+// Groq streaming endpoint
+app.post('/api/v1/groq/stream', (req, res) => {
+  const { prompt, model, temperature, max_tokens } = req.body;
+
+  // Check if mock mode is enabled
+  const mockMode = process.env.NODE_ENV === 'development';
+
+  // If mock mode, stream mock responses
+  if (mockMode) {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+
+    // Generate mock chunks
+    const chunks = [];
+    const promptText = prompt || 'Default prompt for mock streaming';
+    const modelName = model || 'mixtral-8x7b';
+
+    // Split response into multiple chunks
+    const words = promptText.split(' ');
+    const chunkSize = Math.max(1, Math.ceil(words.length / 4)); // 4 chunks
+
+    let currentChunk = '';
+    for (let i = 0; i < words.length; i += chunkSize) {
+      currentChunk += words.slice(i, i + chunkSize).join(' ') + ' ';
+      const chunkData = {
+        id: `chatcmpl-${Math.random().toString(36).substring(2, 17)}`,
+        object: 'chat.completion.chunk',
+        created: Math.floor(Date.now() / 1000),
+        model: modelName,
+        choices: [
+          {
+            index: 0,
+            delta: {
+              role: 'assistant',
+              content: currentChunk.trim() + ' ',
+            },
+            finish_reason: null,
+          },
+        ],
+      };
+
+      chunks.push(chunkData);
+      res.write(`data: ${JSON.stringify(chunkData)}\n\n`);
+    }
+
+    // Send final completion event
+    setTimeout(() => {
+      const finalChunk = {
+        id: `chatcmpl-${Math.random().toString(36).substring(2, 17)}`,
+        object: 'chat.completion.chunk',
+        created: Math.floor(Date.now() / 1000),
+        model: modelName,
+        choices: [
+          {
+            index: 0,
+            delta: {},
+            finish_reason: 'stop',
+          },
+        ],
+      };
+
+      res.write(`data: ${JSON.stringify(finalChunk)}\n\n`);
+      res.end();
+    }, 500 + Math.random() * 1000);
+  } else {
+    // Real Groq API streaming
+    try {
+      if (!groqApiKey) {
+        res.status(503).json({ error: 'Groq API key required for real streaming' });
+        return;
+      }
+
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+
+      const groqStream = new (require('groq'))({
+        apiKey: groqApiKey,
+        modelName: model || groqModel || 'llama3-8b',
+        temperature: temperature !== undefined ? temperature : 0.6,
+        maxTokens: max_tokens || 1024,
+        stream: true,
+      });
+
+      const chatCompletion = groqStream.chat.completions.create({
+        messages: [{ role: 'user', content: prompt || '' }],
+        stream: true,
+      });
+
+      let accumulatedContent = '';
+
+      chatCompletion.on('chunk', (chunk) => {
+        const content = chunk.choices?.[0]?.delta?.content || '';
+        accumulatedContent += content;
+
+        const chunkData = {
+          id: `chatcmpl-${Math.random().toString(36).substring(2, 17)}`,
+          object: 'chat.completion.chunk',
+          created: Math.floor(Date.now() / 1000),
+          model: chunk.model || model || groqModel,
+          choices: [
+            {
+              index: 0,
+              delta: {
+                role: 'assistant',
+                content,
+              },
+              finish_reason: null,
+            },
+          ],
+        };
+
+        res.write(`data: ${JSON.stringify(chunkData)}\n\n`);
+      });
+
+      chatCompletion.on('error', (error) => {
+        console.error('Groq API error:', error.message);
+        res.status(500).json({ error: 'Groq API request failed' });
+        res.end();
+      });
+
+      chatCompletion.on('finish', () => {
+        const finalChunk = {
+          id: `chatcmpl-${Math.random().toString(36).substring(2, 17)}`,
+          object: 'chat.completion.chunk',
+          created: Math.floor(Date.now() / 1000),
+          model: groqModel || model || 'llama3-8b',
+          choices: [
+            {
+              index: 0,
+              delta: {},
+              finish_reason: 'stop',
+            },
+          ],
+        };
+
+        res.write(`data: ${JSON.stringify(finalChunk)}\n\n`);
+        res.end();
+      });
+
+      chatCompletion.on('cancel', () => {
+        res.end();
+      });
+
+      // Handle client disconnect
+      req.on('close', () => {
+        chatCompletion.cancel();
+        res.end();
+      });
+
+      // Send initial response
+      res.write('');
+    } catch (error) {
+      console.error('Groq streaming error:', error.message);
+      res.status(500).json({ error: 'Failed to start Groq streaming' });
+    }
+  }
 });
 
 // Toggle mock mode
