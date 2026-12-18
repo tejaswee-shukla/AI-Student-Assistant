@@ -183,7 +183,7 @@ const Summarizer: React.FC<SummarizerProps> = ({ apiBase }) => {
 };
 
 // Render the component
-ReactDOM.createRoot(document.getElementById('root')!).render(
+ReactDOM.createRoot(document.getElementById('summarizer-root')!).render(
   <React.StrictMode>
     <Summarizer />
   </React.StrictMode>

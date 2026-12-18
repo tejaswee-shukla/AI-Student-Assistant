@@ -308,7 +308,7 @@ const Questions: React.FC<QuestionsProps> = ({ apiBase }) => {
 };
 
 // Render the component
-ReactDOM.createRoot(document.getElementById('root')!).render(
+ReactDOM.createRoot(document.getElementById('questions-root')!).render(
   <React.StrictMode>
     <Questions />
   </React.StrictMode>
