@@ -306,7 +306,7 @@ const ChatApp: React.FC<ChatProps> = ({ apiBase }) => {
 };
 
 // Render the component
-ReactDOM.createRoot(document.getElementById('root')!).render(
+ReactDOM.createRoot(document.getElementById('chat-root')!).render(
   <React.StrictMode>
     <ChatApp />
   </React.StrictMode>
